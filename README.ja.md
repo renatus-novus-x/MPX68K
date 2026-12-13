@@ -180,6 +180,7 @@ Xcode での署名に Apple Developer アカウントが必要です。
 - **Background Media → Superimpose**: 輝度キー合成のオン・オフ
 - **Background Media → Threshold / Softness / Intensity**: 輝度キーの微調整
 - **Background Media → Background Brightness → High / Medium / Low**: 背景の明るさを 100% / 60% / 30% に
+- **Background Media → Background Size → 80% / 100%**: ゲスト画面に対する背景の大きさ（既定は 100%）
 
 #### System メニュー
 - **Reset System**: エミュレータをハードリセット

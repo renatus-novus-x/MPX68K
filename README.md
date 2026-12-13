@@ -183,6 +183,7 @@ Normal disk swaps after startup do not trigger this reset.
 - **Background Media → Superimpose**: Toggle luma-key overlay on/off
 - **Background Media → Threshold / Softness / Intensity**: Fine-tune the luma key
 - **Background Media → Background Brightness → High / Medium / Low**: Dim the background to 100% / 60% / 30%
+- **Background Media → Background Size → 80% / 100%**: Background size relative to the guest screen (100% by default)
 
 #### System Menu
 - **Reset System**: Hard-reset the emulator

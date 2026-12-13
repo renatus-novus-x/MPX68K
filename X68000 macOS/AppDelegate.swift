@@ -1271,6 +1271,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenu
         brightnessItem.submenu = brightnessMenu
         bgMenu.addItem(brightnessItem)
 
+        let sizeItem = NSMenuItem(title: "Background Size", action: nil, keyEquivalent: "")
+        let sizeMenu = NSMenu(title: "Background Size")
+        for scale in SuperimposeManager.backgroundScaleOptions {
+            let item = NSMenuItem(title: "\(Int(round(scale * 100)))%",
+                                  action: #selector(setBGVideoScale(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = NSNumber(value: scale)
+            sizeMenu.addItem(item)
+        }
+        sizeItem.submenu = sizeMenu
+        bgMenu.addItem(sizeItem)
+
 
         displayMenu.addItem(bgMenuItem)
 
@@ -2188,6 +2200,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenu
               let raw = sender.representedObject as? String,
               let level = SuperimposeManager.VideoBrightness(rawValue: raw) else { return }
         scene.setSuperimposeBrightness(level)
+    }
+
+    @objc func setBGVideoScale(_ sender: NSMenuItem) {
+        guard let scene = gameViewController?.gameScene,
+              let scale = (sender.representedObject as? NSNumber)?.floatValue else { return }
+        scene.setSuperimposeScale(scale)
+        updateCRTMenuCheckmarks()
     }
 
     @objc func adjustBGVideoAlpha(_ sender: Any?) {
@@ -3835,6 +3854,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenu
         }
         if menuItem.action == #selector(disconnectFloppyUkun(_:)) {
             return FUK_IsActive() != 0
+        }
+        if menuItem.action == #selector(setBGVideoScale(_:)) {
+            let current = gameViewController?.gameScene?.getSuperimposeScale()
+            let scale = (menuItem.representedObject as? NSNumber)?.floatValue
+            menuItem.state = (scale != nil && current != nil
+                              && abs(scale! - current!) < 0.01) ? .on : .off
+            return gameViewController?.gameScene != nil
         }
         if menuItem.action == #selector(setBGVideoBrightness(_:)) {
             let current = gameViewController?.gameScene?.getSuperimposeBrightness().rawValue

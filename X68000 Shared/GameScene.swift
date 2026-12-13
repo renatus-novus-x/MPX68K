@@ -2618,6 +2618,11 @@ class GameScene: SKScene {
     func setSuperimposeThreshold(_ v: Float) { superManager.setThreshold(v); applySuperimposeUniforms() }
     func setSuperimposeSoftness(_ v: Float) { superManager.setSoftness(v); applySuperimposeUniforms() }
     func setSuperimposeAlpha(_ v: Float) { superManager.setAlpha(v); applySuperimposeUniforms() }
+    func setSuperimposeScale(_ scale: Float) {
+        superManager.setBackgroundScale(scale)
+        superManager.adjustBackgroundScale(matching: spr)
+        showOSD("Background Size \(Int(round(scale * 100)))%")
+    }
     func setSuperimposeBrightness(_ b: SuperimposeManager.VideoBrightness) {
         superManager.setVideoBrightness(b)
         showOSD("Background Brightness \(Int(round(b.level * 100)))%")
@@ -2830,6 +2835,7 @@ class GameScene: SKScene {
     func getSuperimposeSoftness() -> Float { superManager.settings.softness }
     func getSuperimposeAlpha() -> Float { superManager.settings.alpha }
     func getSuperimposeBrightness() -> SuperimposeManager.VideoBrightness { superManager.settings.videoBrightness }
+    func getSuperimposeScale() -> Float { superManager.settings.videoScale }
 
     // MARK: - Persistence overlay
     private func rebuildPersistenceOverlayIfNeeded(size: CGSize) {

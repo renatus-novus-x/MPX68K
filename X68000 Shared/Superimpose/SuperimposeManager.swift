@@ -68,7 +68,7 @@ final class SuperimposeManager: NSObject {
         var threshold: Float = 0.03
         var softness: Float = 0.04
         var alpha: Float = 1.0
-        var videoScale: Float = 0.8  // Scale factor for the background (0.8 = 80% of emulator screen)
+        var videoScale: Float = 1.0  // Scale factor for the background (1.0 = 100% of emulator screen)
         var videoBrightness: VideoBrightness = .high
         var bookmarkedURLData: Data? = nil
     }
@@ -445,6 +445,17 @@ final class SuperimposeManager: NSObject {
     func setAlpha(_ v: Float) {
         settings.alpha = max(0, min(1, v))
         persistSettings()
+    }
+
+    /// Background sizes offered in the menu, as a fraction of the
+    /// guest screen area. 100% fills the guest screen; 80% is the
+    /// smaller size earlier versions always used.
+    static let backgroundScaleOptions: [Float] = [0.8, 1.0]
+
+    func setBackgroundScale(_ scale: Float) {
+        settings.videoScale = max(0.1, min(1.0, scale))
+        persistSettings()
+        adjustBackgroundScale(matching: nil)
     }
 
     // The scene background is black, so lowering the node's alpha dims it.
