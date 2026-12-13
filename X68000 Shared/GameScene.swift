@@ -2595,34 +2595,21 @@ class GameScene: SKScene {
     }
 
     // MARK: - Superimpose helpers
-    func loadBackgroundVideo(url: URL) {
-        debugLog("GameScene.loadBackgroundVideo called for: \(url.lastPathComponent)", category: .ui)
-        errorLog("GameScene: Loading background video from \(url.lastPathComponent)", category: .ui)
-        do {
-            try superManager.loadVideo(url: url)
-            debugLog("superManager.loadVideo completed successfully", category: .ui)
-            errorLog("GameScene: Video loading initiated successfully", category: .ui)
-        } catch {
-            errorLog("superManager.loadVideo failed: \(error)", category: .ui)
-            errorLog("Failed to load background video", error: error, category: .ui)
-        }
+    /// Load a video or still image file as the superimpose background.
+    func loadBackgroundMedia(url: URL) {
+        errorLog("GameScene: Loading background media from \(url.lastPathComponent)", category: .ui)
+        superManager.loadBackground(url: url)
     }
-    func removeBackgroundVideo() { superManager.removeVideo() }
+    func loadBackgroundVideo(url: URL) { loadBackgroundMedia(url: url) }
+    func removeBackgroundVideo() { superManager.removeBackground() }
     func setSuperimposeEnabled(_ on: Bool) {
         superManager.setEnabled(on)
-        if on {
-            if let video = superManager.videoNode {
-                if video.parent == nil {
-                    addChild(video)
-                    video.zPosition = -10
-                }
-                superManager.adjustVideoScale(matching: spr)
-                superManager.play()
-                // Don't show simple "ON" message here - osdUpdateSuperimpose will handle unified display
+        if on, let background = superManager.backgroundNode {
+            if background.parent == nil {
+                addChild(background)
+                background.zPosition = -10
             }
-        } else {
-            superManager.pause()
-            // Don't show simple "OFF" message here - osdUpdateSuperimpose will handle it
+            superManager.adjustBackgroundScale(matching: spr)
         }
         applySuperimposeUniforms()
         // Show unified OSD message for ON/OFF changes
@@ -2633,7 +2620,7 @@ class GameScene: SKScene {
     func setSuperimposeAlpha(_ v: Float) { superManager.setAlpha(v); applySuperimposeUniforms() }
     func setSuperimposeBrightness(_ b: SuperimposeManager.VideoBrightness) {
         superManager.setVideoBrightness(b)
-        showOSD("Video Brightness \(Int(round(b.level * 100)))%")
+        showOSD("Background Brightness \(Int(round(b.level * 100)))%")
     }
     private func applySuperimposeUniforms() {
         let currentState = (superManager.settings.enabled, superManager.settings.threshold, superManager.settings.softness, superManager.settings.alpha)
@@ -2673,11 +2660,10 @@ class GameScene: SKScene {
             applyCIEffectsForCurrentCRT()
             if superimposeDetached { restoreCRTEffectChainAfterSuperimpose() }
         }
-        // Ensure crop masking (video above spr only where dark). If disabled, remove crop.
-        // Keep video aligned with sprite transform every frame
-        if let video = superManager.videoNode {
-            video.zPosition = -10
-            superManager.adjustVideoScale(matching: spr)
+        // Keep the background aligned with the sprite transform every frame
+        if let background = superManager.backgroundNode {
+            background.zPosition = -10
+            superManager.adjustBackgroundScale(matching: spr)
         }
         // No persistent OSD needed
     }

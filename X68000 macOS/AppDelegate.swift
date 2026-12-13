@@ -1225,16 +1225,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenu
 
         displayMenu.addItem(crtMenuItem)
 
-        // Background Video submenu
-        let bgMenuItem = NSMenuItem(title: "Background Video", action: nil, keyEquivalent: "")
-        let bgMenu = NSMenu(title: "Background Video")
+        // Background Media submenu (video or still image)
+        let bgMenuItem = NSMenuItem(title: "Background Media", action: nil, keyEquivalent: "")
+        let bgMenu = NSMenu(title: "Background Media")
         bgMenuItem.submenu = bgMenu
 
-        let setVideo = NSMenuItem(title: "Set Video File…", action: #selector(setBackgroundVideo(_:)), keyEquivalent: "")
+        let setVideo = NSMenuItem(title: "Set Video or Image File…", action: #selector(setBackgroundVideo(_:)), keyEquivalent: "")
         setVideo.target = self
         bgMenu.addItem(setVideo)
 
-        let removeVideo = NSMenuItem(title: "Remove Video", action: #selector(removeBackgroundVideo(_:)), keyEquivalent: "")
+        let removeVideo = NSMenuItem(title: "Remove Background", action: #selector(removeBackgroundVideo(_:)), keyEquivalent: "")
         removeVideo.target = self
         bgMenu.addItem(removeVideo)
 
@@ -1260,8 +1260,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenu
         alphaItem.identifier = NSUserInterfaceItemIdentifier("BGVideo-Alpha")
         bgMenu.addItem(alphaItem)
 
-        let brightnessItem = NSMenuItem(title: "Video Brightness", action: nil, keyEquivalent: "")
-        let brightnessMenu = NSMenu(title: "Video Brightness")
+        let brightnessItem = NSMenuItem(title: "Background Brightness", action: nil, keyEquivalent: "")
+        let brightnessMenu = NSMenu(title: "Background Brightness")
         for level in SuperimposeManager.VideoBrightness.allCases {
             let item = NSMenuItem(title: level.menuTitle, action: #selector(setBGVideoBrightness(_:)), keyEquivalent: "")
             item.target = self
@@ -2098,11 +2098,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenu
                     }
                 }
             }
-            // (Background Video labels are updated in updateCRTMenuCheckmarks())
+            // (Background Media labels are updated in updateCRTMenuCheckmarks())
         }
     }
 
-    // MARK: - Background Video Actions
+    // MARK: - Background Media Actions
     @objc func setBackgroundVideo(_ sender: Any?) {
         debugLog("setBackgroundVideo called", category: .ui)
         guard let gvc = gameViewController else {
@@ -2113,33 +2113,23 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenu
 
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
+        panel.message = "Choose a video or still image for the superimpose background"
         if #available(macOS 12.0, *) {
-            var types: [UTType] = []
-            if let t = UTType(filenameExtension: "mp4") { types.append(t) }
-            if let t = UTType(filenameExtension: "mov") { types.append(t) }
-            if let t = UTType(filenameExtension: "m4v") { types.append(t) }
-            panel.allowedContentTypes = types.isEmpty ? [.movie] : types
+            panel.allowedContentTypes = [.movie, .image]
         } else {
-            panel.allowedFileTypes = ["mp4", "mov", "m4v"]
+            panel.allowedFileTypes = Array(SuperimposeManager.videoExtensions
+                .union(SuperimposeManager.imageExtensions))
         }
 
-        debugLog("About to show file panel", category: .ui)
         if panel.runModal() == .OK, let url = panel.url {
-            debugLog("File selected: \(url.lastPathComponent)", category: .ui)
-
+            debugLog("Background media selected: \(url.lastPathComponent)", category: .ui)
             if let gameScene = gvc.gameScene {
-                debugLog("GameScene exists, calling loadBackgroundVideo", category: .ui)
-                gameScene.loadBackgroundVideo(url: url)
+                gameScene.loadBackgroundMedia(url: url)
                 gameScene.setSuperimposeEnabled(true)
-                debugLog("setSuperimposeEnabled(true) called", category: .ui)
             } else {
                 errorLog("GameScene is nil!", category: .ui)
             }
-
             updateCRTMenuCheckmarks()
-            debugLog("Video loading and enable completed", category: .ui)
-        } else {
-            debugLog("File panel cancelled or no URL", category: .ui)
         }
     }
     @objc func removeBackgroundVideo(_ sender: Any?) {

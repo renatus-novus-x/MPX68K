@@ -1557,10 +1557,12 @@ extension GameViewController: NSDraggingDestination {
         }
         
         // ファイルがサポートされた形式かチェック
+        // (disk images, plus video/image files for the superimpose background)
         if let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self]) as? [URL] {
             for url in urls {
                 let ext = url.pathExtension.lowercased()
-                if ["dim", "xdf", "2hd", "d88", "hdm", "hdf", "hds"].contains(ext) {
+                if ["dim", "xdf", "2hd", "d88", "hdm", "hdf", "hds"].contains(ext)
+                    || SuperimposeManager.sourceKind(for: url) != nil {
                     return .copy
                 }
             }
@@ -1581,17 +1583,28 @@ extension GameViewController: NSDraggingDestination {
         }
         
         var validUrls: [URL] = []
+        var backgroundUrls: [URL] = []
         for url in urls {
             debugLog("Dropped file: \(url.lastPathComponent)", category: .fileSystem)
             let ext = url.pathExtension.lowercased()
             if ["dim", "xdf", "2hd", "d88", "hdm", "hdf", "hds"].contains(ext) {
                 validUrls.append(url)
+            } else if SuperimposeManager.sourceKind(for: url) != nil {
+                backgroundUrls.append(url)
             }
         }
-        
-        if validUrls.isEmpty {
-            warningLog("No valid disk image files found in drop", category: .fileSystem)
+
+        if validUrls.isEmpty && backgroundUrls.isEmpty {
+            warningLog("No valid disk image or background media files found in drop", category: .fileSystem)
             return false
+        }
+
+        // A dropped video/image becomes the superimpose background.
+        // If several are dropped, the first one wins.
+        if let backgroundUrl = backgroundUrls.first {
+            gameScene?.loadBackgroundMedia(url: backgroundUrl)
+            gameScene?.setSuperimposeEnabled(true)
+            infoLog("Set superimpose background from drop: \(backgroundUrl.lastPathComponent)", category: .ui)
         }
         
         // If multiple floppy disk files, try to load them to separate drives
