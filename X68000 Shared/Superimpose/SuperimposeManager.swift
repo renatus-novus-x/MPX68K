@@ -132,10 +132,20 @@ final class SuperimposeManager: NSObject {
         guard let bookmark = settings.bookmarkedURLData else { return }
         var isStale = false
         do {
-            let url = try URL(resolvingBookmarkData: bookmark,
+            let url: URL
+            do {
+                url = try URL(resolvingBookmarkData: bookmark,
                               options: .withSecurityScope,
                               relativeTo: nil,
                               bookmarkDataIsStale: &isStale)
+            } catch {
+                // Plain (non-security-scoped) bookmark, e.g. saved by an
+                // unsandboxed debug build.
+                url = try URL(resolvingBookmarkData: bookmark,
+                              options: [],
+                              relativeTo: nil,
+                              bookmarkDataIsStale: &isStale)
+            }
             errorLog("Restoring background media: \(url.lastPathComponent)", category: .ui)
             loadBackground(url: url)
             if isStale {
@@ -160,8 +170,17 @@ final class SuperimposeManager: NSObject {
                 includingResourceValuesForKeys: nil,
                 relativeTo: nil)
         } catch {
-            errorLog("Could not bookmark background media", error: error, category: .ui)
-            settings.bookmarkedURLData = nil
+            // App-scope bookmarks need the sandbox entitlement; fall back
+            // to a plain bookmark so unsandboxed builds still restore.
+            do {
+                settings.bookmarkedURLData = try url.bookmarkData(
+                    options: [],
+                    includingResourceValuesForKeys: nil,
+                    relativeTo: nil)
+            } catch {
+                errorLog("Could not bookmark background media", error: error, category: .ui)
+                settings.bookmarkedURLData = nil
+            }
         }
         persistSettings()
         if started {
