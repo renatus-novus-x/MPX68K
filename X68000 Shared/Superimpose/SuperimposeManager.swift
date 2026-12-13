@@ -1,11 +1,19 @@
 //
 //  SuperimposeManager.swift
-//  Handles background video (superimpose) playback and settings
+//  Handles background media (superimpose) playback and settings.
+//
+//  The background source can be a local video file (looped, muted) or a
+//  still image. The chosen file and the keying settings are persisted in
+//  UserDefaults (the file as a security-scoped bookmark) and restored on
+//  the next launch, so the background does not have to be picked again
+//  every time.
 //
 
 import Foundation
 import SpriteKit
 import AVFoundation
+import ImageIO
+import UniformTypeIdentifiers
 
 final class SuperimposeManager: NSObject {
     enum VideoBrightness: String, CaseIterable, Codable {
@@ -28,69 +36,178 @@ final class SuperimposeManager: NSObject {
         }
     }
 
+    /// What kind of file can serve as the superimpose background.
+    enum BackgroundSourceKind {
+        case video
+        case image
+    }
+
+    static let videoExtensions: Set<String> = ["mp4", "mov", "m4v"]
+    static let imageExtensions: Set<String> = [
+        "png", "jpg", "jpeg", "heic", "heif", "tif", "tiff", "gif", "bmp", "webp"
+    ]
+
+    /// Classify a file URL as a usable background source, if it is one.
+    /// Extension-based on purpose: it is also used to decide whether a
+    /// drag-and-drop payload should be accepted before any file is read.
+    static func sourceKind(for url: URL) -> BackgroundSourceKind? {
+        let ext = url.pathExtension.lowercased()
+        if videoExtensions.contains(ext) { return .video }
+        if imageExtensions.contains(ext) { return .image }
+        // Fall back to the declared type for less common extensions
+        // (e.g. .qt, .jp2) that AVFoundation / ImageIO can still open.
+        if let type = UTType(filenameExtension: ext) {
+            if type.conforms(to: .movie) || type.conforms(to: .video) { return .video }
+            if type.conforms(to: .image) { return .image }
+        }
+        return nil
+    }
+
     struct Settings: Codable, Equatable {
         var enabled: Bool = false
         var threshold: Float = 0.03
         var softness: Float = 0.04
         var alpha: Float = 1.0
-        var videoScale: Float = 0.8  // Scale factor for video (0.8 = 80% of emulator screen)
+        var videoScale: Float = 0.8  // Scale factor for the background (0.8 = 80% of emulator screen)
         var videoBrightness: VideoBrightness = .high
         var bookmarkedURLData: Data? = nil
     }
 
+    private static let settingsDefaultsKey = "SuperimposeSettings.v1"
+
     private(set) var settings = Settings()
+    private(set) var currentSourceKind: BackgroundSourceKind?
 
     private var player: AVPlayer?
     private var queuePlayer: AVQueuePlayer?
     private var looper: AVPlayerLooper?
     private(set) var videoNode: SKVideoNode?
+    private(set) var imageNode: SKSpriteNode?
     private weak var scene: SKScene?
 
+    /// Width / height of the current background source, once known.
+    /// Used to fit the background inside the guest screen area without
+    /// distorting it.
+    private var sourceAspect: CGFloat?
+    /// URL we currently hold security-scoped access to, if any.
+    private var scopedAccessURL: URL?
+    private var didAttemptRestore = false
+
+    /// The node currently showing the background, whichever kind it is.
+    var backgroundNode: SKNode? { videoNode ?? imageNode }
+    var hasBackground: Bool { backgroundNode != nil }
+
+    override init() {
+        super.init()
+        if let data = UserDefaults.standard.data(forKey: Self.settingsDefaultsKey),
+           let restored = try? JSONDecoder().decode(Settings.self, from: data) {
+            settings = restored
+        }
+    }
+
+    private func persistSettings() {
+        if let data = try? JSONEncoder().encode(settings) {
+            UserDefaults.standard.set(data, forKey: Self.settingsDefaultsKey)
+        }
+    }
+
     func attach(to scene: SKScene) {
-        errorLog("SuperimposeManager: attach to scene called", category: .ui)
         self.scene = scene
-        if let node = videoNode, node.parent == nil {
-            errorLog("SuperimposeManager: Adding existing video node to scene", category: .ui)
-            node.zPosition = -10
-            node.position = .zero
-            scene.addChild(node)
-            adjustVideoScale(matching: nil)
+        if let node = backgroundNode {
+            if node.parent == nil {
+                node.zPosition = -10
+                node.position = .zero
+                scene.addChild(node)
+            }
+            adjustBackgroundScale(matching: nil)
         } else {
-            errorLog("SuperimposeManager: No existing video node to attach", category: .ui)
+            restoreBackgroundIfNeeded()
+        }
+    }
+
+    /// Reopen the background file chosen in a previous session.
+    private func restoreBackgroundIfNeeded() {
+        guard !didAttemptRestore else { return }
+        didAttemptRestore = true
+        guard let bookmark = settings.bookmarkedURLData else { return }
+        var isStale = false
+        do {
+            let url = try URL(resolvingBookmarkData: bookmark,
+                              options: .withSecurityScope,
+                              relativeTo: nil,
+                              bookmarkDataIsStale: &isStale)
+            errorLog("Restoring background media: \(url.lastPathComponent)", category: .ui)
+            loadBackground(url: url)
+            if isStale {
+                // Refresh the bookmark so the next launch resolves cleanly.
+                rememberBackground(url: url)
+            }
+        } catch {
+            errorLog("Could not restore background media", error: error, category: .ui)
+            settings.bookmarkedURLData = nil
+            persistSettings()
+        }
+    }
+
+    /// Remember `url` as the background to restore next launch.
+    /// Security-scoped access to the URL is taken over by the manager and
+    /// held until the background is replaced or removed.
+    private func rememberBackground(url: URL) {
+        let started = url.startAccessingSecurityScopedResource()
+        do {
+            settings.bookmarkedURLData = try url.bookmarkData(
+                options: .withSecurityScope,
+                includingResourceValuesForKeys: nil,
+                relativeTo: nil)
+        } catch {
+            errorLog("Could not bookmark background media", error: error, category: .ui)
+            settings.bookmarkedURLData = nil
+        }
+        persistSettings()
+        if started {
+            if let previous = scopedAccessURL, previous != url {
+                previous.stopAccessingSecurityScopedResource()
+            }
+            scopedAccessURL = url
+        }
+    }
+
+    /// Load a video or still image file as the superimpose background.
+    func loadBackground(url: URL) {
+        switch Self.sourceKind(for: url) {
+        case .video:
+            rememberBackground(url: url)
+            loadVideoDirect(url: url)
+        case .image:
+            loadImage(url: url)
+        case nil:
+            errorLog("Unsupported background media: \(url.lastPathComponent)", category: .ui)
         }
     }
 
     func loadVideo(url: URL) throws {
-        print("DEBUG: SuperimposeManager.loadVideo called")
         errorLog("Loading background video: \(url.lastPathComponent)", category: .ui)
-
-        // Use simplified direct loading for better reliability
+        rememberBackground(url: url)
         loadVideoDirect(url: url)
-        print("DEBUG: loadVideoDirect called, returning from loadVideo")
     }
 
-    // Fallback simple loader using SKVideoNode(url:) with proper setup
+    // Simple loader using AVPlayer + SKVideoNode with proper setup
     func loadVideoDirect(url: URL) {
         errorLog("loadVideoDirect called for: \(url.lastPathComponent)", category: .ui)
 
         DispatchQueue.main.async {
-            errorLog("Creating AVPlayer for video", category: .ui)
-
             // Clean up existing resources
-            self.removeVideo()
+            self.removeCurrentNode()
+            self.currentSourceKind = .video
+            self.sourceAspect = nil
 
-            // Start accessing security-scoped resource (for sandboxed macOS app)
-            var needsStopAccessing = false
-            if url.startAccessingSecurityScopedResource() {
-                needsStopAccessing = true
-                errorLog("Started accessing security-scoped resource", category: .ui)
-            }
-
-            // Create AVPlayer for proper control
+            // Create AVPlayer for proper control. Security-scoped access
+            // is held by rememberBackground(url:) for the whole session,
+            // so playback is not cut off when a panel grant expires.
             let player = AVPlayer(url: url)
             player.isMuted = true
+            self.player = player
 
-            // Setup error handling
             if let currentItem = player.currentItem {
                 NotificationCenter.default.addObserver(
                     forName: .AVPlayerItemFailedToPlayToEndTime,
@@ -101,14 +218,6 @@ final class SuperimposeManager: NSObject {
                         errorLog("Video playback failed: \(error)", category: .ui)
                     }
                 }
-
-                NotificationCenter.default.addObserver(
-                    forName: .AVPlayerItemNewErrorLogEntry,
-                    object: currentItem,
-                    queue: .main
-                ) { notification in
-                    errorLog("Video error log entry", category: .ui)
-                }
             }
 
             // Setup looping
@@ -117,71 +226,141 @@ final class SuperimposeManager: NSObject {
                 object: player.currentItem,
                 queue: .main
             ) { _ in
-                errorLog("Video loop: seeking to beginning", category: .ui)
                 player.seek(to: .zero)
                 player.play()
+            }
+
+            // Learn the video's aspect ratio so it can be fitted into the
+            // guest screen area instead of being stretched to fill it.
+            let asset = player.currentItem?.asset
+            asset?.loadValuesAsynchronously(forKeys: ["tracks"]) { [weak self] in
+                guard let self, self.player === player,
+                      let track = asset?.tracks(withMediaType: .video).first else { return }
+                let size = track.naturalSize.applying(track.preferredTransform)
+                let width = abs(size.width)
+                let height = abs(size.height)
+                guard width > 0, height > 0 else { return }
+                DispatchQueue.main.async {
+                    self.sourceAspect = width / height
+                    self.adjustBackgroundScale(matching: nil)
+                }
             }
 
             // Monitor player status first
             player.addObserver(self, forKeyPath: "status", options: [.new], context: nil)
 
-            // Wait for player to be ready before creating video node
             if player.status == .readyToPlay {
                 self.createAndAddVideoNode(player: player)
             } else {
-                // Player will create video node when ready (via KVO)
-                self.player = player
                 errorLog("Waiting for player to be ready...", category: .ui)
-            }
-
-            // Stop accessing security-scoped resource after a delay
-            if needsStopAccessing {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
-                    url.stopAccessingSecurityScopedResource()
-                    errorLog("Stopped accessing security-scoped resource", category: .ui)
-                }
             }
         }
     }
 
-    func removeVideo() {
-        // Remove KVO observer if exists
+    /// Load a still image as the background. The image is decoded off the
+    /// main queue (downsampled to at most 2048 px on its long side) and
+    /// only replaces the current background once decoding has succeeded,
+    /// so picking a broken file keeps the previous background.
+    func loadImage(url: URL) {
+        errorLog("Loading background image: \(url.lastPathComponent)", category: .ui)
+        let started = url.startAccessingSecurityScopedResource()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let image = Self.decodeImage(at: url)
+            DispatchQueue.main.async {
+                guard let image else {
+                    errorLog("Could not decode background image: \(url.lastPathComponent)", category: .ui)
+                    if started { url.stopAccessingSecurityScopedResource() }
+                    return
+                }
+                self.rememberBackground(url: url)
+                if started {
+                    // The image is fully decoded and rememberBackground
+                    // took its own access; balance the one taken above.
+                    url.stopAccessingSecurityScopedResource()
+                }
+                self.removeCurrentNode()
+                self.currentSourceKind = .image
+                self.sourceAspect = CGFloat(image.width) / CGFloat(max(image.height, 1))
+
+                let node = SKSpriteNode(texture: SKTexture(cgImage: image))
+                node.zPosition = -10
+                node.position = .zero
+                node.alpha = self.settings.videoBrightness.level
+                node.isHidden = !self.settings.enabled
+                self.imageNode = node
+                if let scene = self.scene {
+                    scene.addChild(node)
+                }
+                self.adjustBackgroundScale(matching: nil)
+                errorLog("Background image set: \(url.lastPathComponent)", category: .ui)
+            }
+        }
+    }
+
+    private static func decodeImage(at url: URL) -> CGImage? {
+        guard let data = try? Data(contentsOf: url),
+              let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+            return nil
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 2048
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
+    /// Remove the current background node and player, keeping settings.
+    private func removeCurrentNode() {
         if let player = player {
             player.removeObserver(self, forKeyPath: "status")
         }
-
         NotificationCenter.default.removeObserver(self)
         player?.pause()
         videoNode?.removeFromParent()
         videoNode = nil
+        imageNode?.removeFromParent()
+        imageNode = nil
         player = nil
         queuePlayer = nil
         looper = nil
+        currentSourceKind = nil
+        sourceAspect = nil
     }
+
+    /// Remove the background entirely, including the persisted choice.
+    func removeBackground() {
+        removeCurrentNode()
+        if let scoped = scopedAccessURL {
+            scoped.stopAccessingSecurityScopedResource()
+            scopedAccessURL = nil
+        }
+        settings.bookmarkedURLData = nil
+        persistSettings()
+    }
+
+    func removeVideo() { removeBackground() }
 
     private func createAndAddVideoNode(player: AVPlayer) {
         DispatchQueue.main.async {
-            errorLog("Creating video node for background playbook", category: .ui)
-
-            // Create actual video node
+            guard self.player === player, self.videoNode == nil else { return }
             let videoNode = SKVideoNode(avPlayer: player)
             videoNode.zPosition = -10
             videoNode.position = .zero
             videoNode.alpha = self.settings.videoBrightness.level
+            videoNode.isHidden = !self.settings.enabled
+            self.videoNode = videoNode
 
             if let scene = self.scene {
                 scene.addChild(videoNode)
-                videoNode.play()
-                errorLog("Added video node to scene and started playback", category: .ui)
-
-                // Initial scaling - will be adjusted later when sprite is available
-                self.adjustVideoScale(matching: nil)
-                errorLog("Initial video scaling applied", category: .ui)
+                if self.settings.enabled {
+                    videoNode.play()
+                }
+                errorLog("Added video node to scene", category: .ui)
+                self.adjustBackgroundScale(matching: nil)
             } else {
                 errorLog("WARNING: No scene attached for video node", category: .ui)
             }
-
-            self.videoNode = videoNode
         }
     }
 
@@ -209,81 +388,101 @@ final class SuperimposeManager: NSObject {
     }
 
     func play() {
+        guard currentSourceKind == .video else { return }
         if let node = videoNode {
             node.play()
-            errorLog("SKVideoNode play() called", category: .ui)
         } else {
             player?.play()
-            errorLog("AVPlayer play() called", category: .ui)
         }
     }
 
     func pause() {
+        guard currentSourceKind == .video else { return }
         if let node = videoNode {
             node.pause()
-            errorLog("SKVideoNode pause() called", category: .ui)
         } else {
             player?.pause()
-            errorLog("AVPlayer pause() called", category: .ui)
         }
     }
 
-    func setEnabled(_ on: Bool) { settings.enabled = on }
-    func setThreshold(_ v: Float) { settings.threshold = max(0, min(0.2, v)) }
-    func setSoftness(_ v: Float) { settings.softness = max(0, min(0.2, v)) }
-    func setAlpha(_ v: Float) { settings.alpha = max(0, min(1, v)) }
+    func setEnabled(_ on: Bool) {
+        settings.enabled = on
+        persistSettings()
+        backgroundNode?.isHidden = !on
+        if on {
+            play()
+        } else {
+            pause()
+        }
+    }
+    func setThreshold(_ v: Float) {
+        settings.threshold = max(0, min(0.2, v))
+        persistSettings()
+    }
+    func setSoftness(_ v: Float) {
+        settings.softness = max(0, min(0.2, v))
+        persistSettings()
+    }
+    func setAlpha(_ v: Float) {
+        settings.alpha = max(0, min(1, v))
+        persistSettings()
+    }
 
-    // The scene background is black, so lowering the node's alpha dims the video.
+    // The scene background is black, so lowering the node's alpha dims it.
     func setVideoBrightness(_ b: VideoBrightness) {
         settings.videoBrightness = b
-        videoNode?.alpha = b.level
+        persistSettings()
+        backgroundNode?.alpha = b.level
+    }
+
+    /// Fit the background inside the guest screen area (scaled by
+    /// `videoScale`), preserving the source aspect ratio when known.
+    /// Until a video's aspect is known it fills the area as before.
+    func adjustBackgroundScale(matching sprite: SKSpriteNode?) {
+        guard let scene = scene, backgroundNode != nil else { return }
+
+        let box: CGSize
+        if let sp = sprite {
+            box = CGSize(width: sp.size.width * CGFloat(settings.videoScale),
+                         height: sp.size.height * CGFloat(settings.videoScale))
+            backgroundNode?.position = sp.position
+            backgroundNode?.zRotation = sp.zRotation
+            backgroundNode?.xScale = sp.xScale
+            backgroundNode?.yScale = sp.yScale
+        } else {
+            // Fallback: a reasonable emulator screen size (4:3 aspect ratio)
+            let emulatorAspect: CGFloat = 640.0 / 480.0
+            let sceneAspect = scene.size.width / scene.size.height
+            let fitted: CGSize
+            if emulatorAspect > sceneAspect {
+                fitted = CGSize(width: scene.size.width, height: scene.size.width / emulatorAspect)
+            } else {
+                fitted = CGSize(width: scene.size.height * emulatorAspect, height: scene.size.height)
+            }
+            box = CGSize(width: fitted.width * CGFloat(settings.videoScale),
+                         height: fitted.height * CGFloat(settings.videoScale))
+            backgroundNode?.position = .zero
+            backgroundNode?.xScale = 1.0
+            backgroundNode?.yScale = 1.0
+        }
+
+        let size: CGSize
+        if let aspect = sourceAspect, aspect > 0 {
+            // Contain: whole source visible, no distortion, no spill
+            // outside the guest screen area.
+            if box.width / box.height > aspect {
+                size = CGSize(width: box.height * aspect, height: box.height)
+            } else {
+                size = CGSize(width: box.width, height: box.width / aspect)
+            }
+        } else {
+            size = box
+        }
+        videoNode?.size = size
+        imageNode?.size = size
     }
 
     func adjustVideoScale(matching sprite: SKSpriteNode?) {
-        guard let node = videoNode, let scene = scene else { return }
-
-        if let sp = sprite {
-            // Match sprite transform but apply scale factor to make video smaller
-            node.position = sp.position
-            node.zRotation = sp.zRotation
-
-            // Apply scale factor to the sprite size
-            let scaledWidth = sp.size.width * CGFloat(settings.videoScale)
-            let scaledHeight = sp.size.height * CGFloat(settings.videoScale)
-            node.size = CGSize(width: scaledWidth, height: scaledHeight)
-
-            node.xScale = sp.xScale
-            node.yScale = sp.yScale
-            errorLog("Video scaled to \(Int(settings.videoScale * 100))% of sprite - size: \(node.size), position: \(sp.position)", category: .ui)
-        } else {
-            // Fallback: use a reasonable emulator screen size (4:3 aspect ratio)
-            let emulatorWidth: CGFloat = 640
-            let emulatorHeight: CGFloat = 480
-            let aspectRatio = emulatorWidth / emulatorHeight
-
-            // Scale to fit within scene while maintaining aspect ratio
-            let sceneAspect = scene.size.width / scene.size.height
-            var scaledSize: CGSize
-
-            if aspectRatio > sceneAspect {
-                // Video is wider, fit to scene width
-                scaledSize = CGSize(width: scene.size.width, height: scene.size.width / aspectRatio)
-            } else {
-                // Video is taller, fit to scene height
-                scaledSize = CGSize(width: scene.size.height * aspectRatio, height: scene.size.height)
-            }
-
-            // Apply scale factor to reduce size
-            scaledSize = CGSize(
-                width: scaledSize.width * CGFloat(settings.videoScale),
-                height: scaledSize.height * CGFloat(settings.videoScale)
-            )
-
-            node.size = scaledSize
-            node.position = .zero
-            node.xScale = 1.0
-            node.yScale = 1.0
-            errorLog("Video scaled to \(Int(settings.videoScale * 100))% of emulator aspect ratio - size: \(scaledSize)", category: .ui)
-        }
+        adjustBackgroundScale(matching: sprite)
     }
 }
