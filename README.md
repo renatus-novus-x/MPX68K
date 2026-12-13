@@ -38,7 +38,7 @@ MPX68K provides authentic Sharp X68000 emulation with modern Swift UI frameworks
   - Presets: Off / Subtle / Standard / Enhanced
   - Dedicated SwiftUI settings panel (⇧⌘,)
 - **Screen Rotation**: 90-degree rotation for vertical games (tate mode)
-- **Background Video Superimpose**: Overlay a local video file as a luma-keyed background, with adjustable threshold / softness / intensity and a three-level video brightness
+- **Background Media Superimpose**: Overlay a local video or still image file as a luma-keyed background (pick it from the menu or drag and drop it onto the window), with adjustable threshold / softness / intensity and a three-level background brightness. The chosen file and settings are remembered across launches
 - **Screenshot & Recording**: Save the screen as PNG (⇧⌘P) or record video with sound to a `.mov` file (⇧⌘R)
 
 ### Input
@@ -179,10 +179,10 @@ Normal disk swaps after startup do not trigger this reset.
 - **Start Recording…** / **Stop Recording** (⇧⌘R): Record the screen and sound to a `.mov` file
 - **CRT Settings…** (⇧⌘,): Open the SwiftUI CRT configuration panel
 - **CRT Display Mode → Off / Subtle / Standard / Enhanced**: Quick CRT preset selection
-- **Background Video → Set Video File… / Remove Video**: Pick or clear a local background video
-- **Background Video → Superimpose**: Toggle luma-key overlay on/off
-- **Background Video → Threshold / Softness / Intensity**: Fine-tune the luma key
-- **Background Video → Video Brightness → High / Medium / Low**: Dim the background video to 100% / 60% / 30%
+- **Background Media → Set Video or Image File… / Remove Background**: Pick or clear a local background video or still image (or drag and drop one onto the window)
+- **Background Media → Superimpose**: Toggle luma-key overlay on/off
+- **Background Media → Threshold / Softness / Intensity**: Fine-tune the luma key
+- **Background Media → Background Brightness → High / Medium / Low**: Dim the background to 100% / 60% / 30%
 
 #### System Menu
 - **Reset System**: Hard-reset the emulator

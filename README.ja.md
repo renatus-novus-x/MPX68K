@@ -40,7 +40,7 @@ MPX68K は、C で書かれた低レベルのエミュレーションコード�
   - プリセット: Off / Subtle / Standard / Enhanced
   - SwiftUI の専用設定パネル（⇧⌘,）
 - **画面回転**: 縦画面ゲーム向けの 90 度回転（縦モード）
-- **背景動画のスーパーインポーズ**: ローカルの動画ファイルを輝度キーで背景に重ねる。しきい値・柔らかさ・強さと、動画の明るさ（3 段階）を調整可能
+- **背景メディアのスーパーインポーズ**: ローカルの動画／静止画ファイルを輝度キーで背景に重ねる（メニューから選択、またはウインドウへドラッグ＆ドロップ）。しきい値・柔らかさ・強さと、背景の明るさ（3 段階）を調整可能。選んだファイルと設定は次回起動時にも復元される
 - **スクリーンショットと録画**: 画面を PNG で保存（⇧⌘P）、または音声付きで `.mov` に録画（⇧⌘R）
 
 ### 入力
@@ -176,10 +176,10 @@ Xcode での署名に Apple Developer アカウントが必要です。
 - **Start Recording…** / **Stop Recording**（⇧⌘R）: 画面と音声を `.mov` に録画
 - **CRT Settings…**（⇧⌘,）: SwiftUI の CRT 設定パネルを開く
 - **CRT Display Mode → Off / Subtle / Standard / Enhanced**: CRT プリセットをすばやく選択
-- **Background Video → Set Video File… / Remove Video**: 背景動画を選択・解除
-- **Background Video → Superimpose**: 輝度キー合成のオン・オフ
-- **Background Video → Threshold / Softness / Intensity**: 輝度キーの微調整
-- **Background Video → Video Brightness → High / Medium / Low**: 背景動画の明るさを 100% / 60% / 30% に
+- **Background Media → Set Video or Image File… / Remove Background**: 背景の動画／静止画を選択・解除（ウインドウへのドラッグ＆ドロップでも可）
+- **Background Media → Superimpose**: 輝度キー合成のオン・オフ
+- **Background Media → Threshold / Softness / Intensity**: 輝度キーの微調整
+- **Background Media → Background Brightness → High / Medium / Low**: 背景の明るさを 100% / 60% / 30% に
 
 #### System メニュー
 - **Reset System**: エミュレータをハードリセット
