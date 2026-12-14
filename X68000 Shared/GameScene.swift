@@ -2601,6 +2601,10 @@ class GameScene: SKScene {
         superManager.loadBackground(url: url)
     }
     func loadBackgroundVideo(url: URL) { loadBackgroundMedia(url: url) }
+    /// Use another app's window (live capture) as the background.
+    func loadBackgroundWindow(windowID: CGWindowID) {
+        superManager.loadWindowCapture(windowID: windowID)
+    }
     func removeBackgroundVideo() { superManager.removeBackground() }
     func setSuperimposeEnabled(_ on: Bool) {
         superManager.setEnabled(on)

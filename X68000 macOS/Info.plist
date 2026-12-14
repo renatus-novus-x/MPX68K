@@ -64,6 +64,8 @@
 	<string>Main</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>MPX68K captures the window you choose as the superimpose background.</string>
 	<key>NSDocumentsFolderUsageDescription</key>
 	<string>MPX68KのROMファイルとディスクイメージにアクセスするために必要です</string>
 	<key>UISupportsDocumentBrowser</key>

@@ -184,6 +184,7 @@ Normal disk swaps after startup do not trigger this reset.
 - **Background Media → Threshold / Softness / Intensity**: Fine-tune the luma key
 - **Background Media → Background Brightness → High / Medium / Low**: Dim the background to 100% / 60% / 30%
 - **Background Media → Background Size → 80% / 100%**: Background size relative to the guest screen (100% by default)
+- **Background Media → Set Window as Background…**: Capture another app's window live as the background (e.g. super-imposer's EARTH (demo)); needs Screen Recording permission, macOS 12.3+
 
 #### System Menu
 - **Reset System**: Hard-reset the emulator

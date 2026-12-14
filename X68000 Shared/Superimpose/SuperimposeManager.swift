@@ -2,8 +2,10 @@
 //  SuperimposeManager.swift
 //  Handles background media (superimpose) playback and settings.
 //
-//  The background source can be a local video file (looped, muted) or a
-//  still image. The chosen file and the keying settings are persisted in
+//  The background source can be a local video file (looped, muted), a
+//  still image, or another app's window captured live with
+//  ScreenCaptureKit (e.g. super-imposer's EARTH (demo) window). The
+//  chosen file and the keying settings are persisted in
 //  UserDefaults (the file as a security-scoped bookmark) and restored on
 //  the next launch, so the background does not have to be picked again
 //  every time.
@@ -14,6 +16,9 @@ import SpriteKit
 import AVFoundation
 import ImageIO
 import UniformTypeIdentifiers
+import ScreenCaptureKit
+import CoreMedia
+import VideoToolbox
 
 final class SuperimposeManager: NSObject {
     enum VideoBrightness: String, CaseIterable, Codable {
@@ -40,6 +45,17 @@ final class SuperimposeManager: NSObject {
     enum BackgroundSourceKind {
         case video
         case image
+        case windowCapture
+    }
+
+    /// A capturable window, as offered in the picker.
+    struct CaptureWindowInfo {
+        let windowID: CGWindowID
+        let title: String
+        let appName: String
+        var displayName: String {
+            appName.isEmpty ? title : "\(appName) — \(title)"
+        }
     }
 
     static let videoExtensions: Set<String> = ["mp4", "mov", "m4v"]
@@ -92,6 +108,12 @@ final class SuperimposeManager: NSObject {
     /// URL we currently hold security-scoped access to, if any.
     private var scopedAccessURL: URL?
     private var didAttemptRestore = false
+    /// Live window capture (SCStream / SCWindow on macOS 12.3+).
+    private var captureStream: Any?
+    private var captureWindow: Any?
+    private(set) var captureWindowTitle: String?
+    private let captureQueue = DispatchQueue(label: "MPX68K.SuperimposeCapture")
+    private var captureFrameInFlight = false
 
     /// The node currently showing the background, whichever kind it is.
     var backgroundNode: SKNode? { videoNode ?? imageNode }
@@ -199,7 +221,7 @@ final class SuperimposeManager: NSObject {
             loadVideoDirect(url: url)
         case .image:
             loadImage(url: url)
-        case nil:
+        case .windowCapture, nil:
             errorLog("Unsupported background media: \(url.lastPathComponent)", category: .ui)
         }
     }
@@ -331,6 +353,9 @@ final class SuperimposeManager: NSObject {
 
     /// Remove the current background node and player, keeping settings.
     private func removeCurrentNode() {
+        stopWindowCapture()
+        captureWindow = nil
+        captureWindowTitle = nil
         if let player = player {
             player.removeObserver(self, forKeyPath: "status")
         }
@@ -407,6 +432,10 @@ final class SuperimposeManager: NSObject {
     }
 
     func play() {
+        if currentSourceKind == .windowCapture {
+            startWindowCaptureIfNeeded()
+            return
+        }
         guard currentSourceKind == .video else { return }
         if let node = videoNode {
             node.play()
@@ -416,6 +445,10 @@ final class SuperimposeManager: NSObject {
     }
 
     func pause() {
+        if currentSourceKind == .windowCapture {
+            stopWindowCapture()
+            return
+        }
         guard currentSourceKind == .video else { return }
         if let node = videoNode {
             node.pause()
@@ -514,5 +547,210 @@ final class SuperimposeManager: NSObject {
 
     func adjustVideoScale(matching sprite: SKSpriteNode?) {
         adjustBackgroundScale(matching: sprite)
+    }
+
+    // MARK: - Window capture background (ScreenCaptureKit)
+
+    /// List windows that can be captured as the background.
+    /// Triggers the Screen Recording permission prompt on first use;
+    /// an empty list means permission was denied or no window qualifies.
+    static func fetchCaptureWindows(completion: @escaping ([CaptureWindowInfo]) -> Void) {
+        guard #available(macOS 12.3, *) else {
+            completion([])
+            return
+        }
+        SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { content, error in
+            if let error {
+                errorLog("Could not list capturable windows", error: error, category: .ui)
+                completion([])
+                return
+            }
+            let ownBundleID = Bundle.main.bundleIdentifier
+            let windows = (content?.windows ?? [])
+                .filter { window in
+                    guard let title = window.title, !title.isEmpty else { return false }
+                    guard window.windowLayer == 0 else { return false }
+                    guard window.frame.width >= 50, window.frame.height >= 50 else { return false }
+                    // Never capture our own windows (feedback loop).
+                    if let bundleID = window.owningApplication?.bundleIdentifier,
+                       bundleID == ownBundleID { return false }
+                    return true
+                }
+                .map { window in
+                    CaptureWindowInfo(windowID: window.windowID,
+                                      title: window.title ?? "",
+                                      appName: window.owningApplication?.applicationName ?? "")
+                }
+                .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
+            completion(windows)
+        }
+    }
+
+    /// Use the window with the given ID as the live background.
+    func loadWindowCapture(windowID: CGWindowID) {
+        guard #available(macOS 12.3, *) else {
+            errorLog("Window capture needs macOS 12.3 or later", category: .ui)
+            return
+        }
+        SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { [weak self] content, error in
+            guard let self else { return }
+            if let error {
+                errorLog("Could not start window capture", error: error, category: .ui)
+                return
+            }
+            guard let window = content?.windows.first(where: { $0.windowID == windowID }) else {
+                errorLog("Capture window \(windowID) no longer exists", category: .ui)
+                return
+            }
+            DispatchQueue.main.async { self.beginWindowCapture(window: window) }
+        }
+    }
+
+    /// Use the first window whose title contains `title` as the live
+    /// background (e.g. "EARTH" for super-imposer's earth demo).
+    func loadWindowCapture(titleContains title: String) {
+        guard #available(macOS 12.3, *) else {
+            errorLog("Window capture needs macOS 12.3 or later", category: .ui)
+            return
+        }
+        SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { [weak self] content, error in
+            guard let self else { return }
+            if let error {
+                errorLog("Could not start window capture", error: error, category: .ui)
+                return
+            }
+            guard let window = content?.windows.first(where: {
+                ($0.title ?? "").localizedCaseInsensitiveContains(title)
+            }) else {
+                errorLog("No window with title containing \(title)", category: .ui)
+                return
+            }
+            DispatchQueue.main.async { self.beginWindowCapture(window: window) }
+        }
+    }
+
+    @available(macOS 12.3, *)
+    private func beginWindowCapture(window: SCWindow) {
+        removeCurrentNode()
+        currentSourceKind = .windowCapture
+        captureWindow = window
+        captureWindowTitle = window.title
+        sourceAspect = window.frame.width / max(window.frame.height, 1)
+        // A captured window cannot be restored next launch (window IDs
+        // change), so drop any persisted file choice.
+        settings.bookmarkedURLData = nil
+        persistSettings()
+
+        let node = SKSpriteNode(texture: nil, size: CGSize(width: 640, height: 480))
+        node.zPosition = -10
+        node.position = .zero
+        node.alpha = settings.videoBrightness.level
+        node.isHidden = !settings.enabled
+        imageNode = node
+        if let scene {
+            scene.addChild(node)
+        }
+        adjustBackgroundScale(matching: nil)
+        errorLog("Background window capture: \(window.title ?? "")", category: .ui)
+        if settings.enabled {
+            startWindowCaptureIfNeeded()
+        }
+    }
+
+    private func startWindowCaptureIfNeeded() {
+        guard #available(macOS 12.3, *),
+              currentSourceKind == .windowCapture,
+              captureStream == nil,
+              let window = captureWindow as? SCWindow else { return }
+
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        let config = SCStreamConfiguration()
+        // Cap the capture width; the guest screen is at most 1024 wide.
+        let scale = min(1.0, 1280.0 / max(window.frame.width, 1))
+        config.width = max(2, Int(window.frame.width * scale))
+        config.height = max(2, Int(window.frame.height * scale))
+        config.pixelFormat = kCVPixelFormatType_32BGRA
+        config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
+        config.queueDepth = 3
+        config.showsCursor = false
+
+        let stream = SCStream(filter: filter, configuration: config, delegate: self)
+        do {
+            try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: captureQueue)
+        } catch {
+            errorLog("Could not add capture output", error: error, category: .ui)
+            return
+        }
+        captureStream = stream
+        stream.startCapture { [weak self] error in
+            if let error {
+                errorLog("Window capture failed to start", error: error, category: .ui)
+                DispatchQueue.main.async {
+                    if (self?.captureStream as? SCStream) === stream {
+                        self?.captureStream = nil
+                    }
+                }
+            }
+        }
+    }
+
+    private func stopWindowCapture() {
+        guard #available(macOS 12.3, *),
+              let stream = captureStream as? SCStream else {
+            captureStream = nil
+            return
+        }
+        captureStream = nil
+        stream.stopCapture(completionHandler: nil)
+    }
+
+    /// Turn one captured frame into the background texture.
+    /// Called on captureQueue; frames are dropped while one is in flight.
+    @available(macOS 12.3, *)
+    fileprivate func handleCaptureFrame(_ sampleBuffer: CMSampleBuffer) {
+        guard !captureFrameInFlight else { return }
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+           let statusRaw = attachments.first?[.status] as? Int,
+           let status = SCFrameStatus(rawValue: statusRaw),
+           status != .complete {
+            return
+        }
+        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        captureFrameInFlight = true
+        var cgImage: CGImage?
+        let result = VTCreateCGImageFromCVPixelBuffer(pixelBuffer, options: nil, imageOut: &cgImage)
+        guard result == noErr, let cgImage else {
+            captureFrameInFlight = false
+            return
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.captureFrameInFlight = false
+            guard self.currentSourceKind == .windowCapture, let node = self.imageNode else { return }
+            node.texture = SKTexture(cgImage: cgImage)
+            let aspect = CGFloat(cgImage.width) / CGFloat(max(cgImage.height, 1))
+            if self.sourceAspect == nil || abs((self.sourceAspect ?? 0) - aspect) > 0.01 {
+                self.sourceAspect = aspect
+                self.adjustBackgroundScale(matching: nil)
+            }
+        }
+    }
+}
+
+@available(macOS 12.3, *)
+extension SuperimposeManager: SCStreamOutput, SCStreamDelegate {
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer,
+                of type: SCStreamOutputType) {
+        guard type == .screen else { return }
+        handleCaptureFrame(sampleBuffer)
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        errorLog("Window capture stopped", error: error, category: .ui)
+        DispatchQueue.main.async { [weak self] in
+            if (self?.captureStream as? SCStream) === stream {
+                self?.captureStream = nil
+            }
+        }
     }
 }

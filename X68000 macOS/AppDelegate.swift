@@ -1234,6 +1234,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenu
         setVideo.target = self
         bgMenu.addItem(setVideo)
 
+        let setWindow = NSMenuItem(title: "Set Window as Background…", action: #selector(chooseBackgroundWindow(_:)), keyEquivalent: "")
+        setWindow.target = self
+        bgMenu.addItem(setWindow)
+
         let removeVideo = NSMenuItem(title: "Remove Background", action: #selector(removeBackgroundVideo(_:)), keyEquivalent: "")
         removeVideo.target = self
         bgMenu.addItem(removeVideo)
@@ -2142,6 +2146,45 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenu
                 errorLog("GameScene is nil!", category: .ui)
             }
             updateCRTMenuCheckmarks()
+        }
+    }
+    @objc func chooseBackgroundWindow(_ sender: Any?) {
+        guard let gameScene = gameViewController?.gameScene else { return }
+        SuperimposeManager.fetchCaptureWindows { [weak self] windows in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if windows.isEmpty {
+                    let alert = NSAlert()
+                    alert.messageText = "No capturable windows"
+                    alert.informativeText = "MPX68K needs Screen Recording permission to capture another app's window. "
+                        + "Allow it in System Settings > Privacy & Security > Screen Recording, then try again."
+                    alert.addButton(withTitle: "OK")
+                    alert.runModal()
+                    return
+                }
+                let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 420, height: 26))
+                for window in windows {
+                    popup.addItem(withTitle: window.displayName)
+                }
+                // Preselect super-imposer's earth demo when it is running.
+                if let earth = windows.firstIndex(where: {
+                    $0.title.localizedCaseInsensitiveContains("EARTH")
+                }) {
+                    popup.selectItem(at: earth)
+                }
+                let alert = NSAlert()
+                alert.messageText = "Set Window as Background"
+                alert.informativeText = "Choose a window to capture live as the superimpose background."
+                alert.accessoryView = popup
+                alert.addButton(withTitle: "Use Window")
+                alert.addButton(withTitle: "Cancel")
+                if alert.runModal() == .alertFirstButtonReturn {
+                    let window = windows[popup.indexOfSelectedItem]
+                    gameScene.loadBackgroundWindow(windowID: window.windowID)
+                    gameScene.setSuperimposeEnabled(true)
+                    self.updateCRTMenuCheckmarks()
+                }
+            }
         }
     }
     @objc func removeBackgroundVideo(_ sender: Any?) {

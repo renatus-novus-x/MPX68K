@@ -181,6 +181,7 @@ Xcode での署名に Apple Developer アカウントが必要です。
 - **Background Media → Threshold / Softness / Intensity**: 輝度キーの微調整
 - **Background Media → Background Brightness → High / Medium / Low**: 背景の明るさを 100% / 60% / 30% に
 - **Background Media → Background Size → 80% / 100%**: ゲスト画面に対する背景の大きさ（既定は 100%）
+- **Background Media → Set Window as Background…**: 他アプリのウインドウをライブキャプチャして背景に（super-imposer の EARTH (demo) など）。画面収録の許可が必要、macOS 12.3 以降
 
 #### System メニュー
 - **Reset System**: エミュレータをハードリセット
