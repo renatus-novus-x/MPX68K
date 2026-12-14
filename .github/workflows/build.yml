@@ -5,6 +5,7 @@ on:
     branches: [master]
   # No branch filter: stacked PRs (base != master) must run CI too.
   pull_request:
+  workflow_dispatch:
 
 jobs:
   core-tests:
@@ -33,6 +34,8 @@ jobs:
             -scheme "c68k mac" \
             -configuration Release \
             SYMROOT="$PWD/c68k/build" \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
             CODE_SIGNING_ALLOWED=NO \
             build
 
@@ -41,5 +44,21 @@ jobs:
           xcodebuild -project X68000.xcodeproj \
             -scheme "X68000 macOS" \
             -configuration Release \
+            -derivedDataPath "$PWD/DerivedData" \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
             CODE_SIGNING_ALLOWED=NO \
             build
+
+      - name: Package universal app
+        run: |
+          APP="$(find DerivedData/Build/Products/Release -maxdepth 1 -name '*.app' | head -1)"
+          echo "App: $APP"
+          lipo -info "$APP/Contents/MacOS/"*
+          ditto -c -k --keepParent "$APP" MPX68K-universal.zip
+
+      - name: Upload universal app
+        uses: actions/upload-artifact@v4
+        with:
+          name: MPX68K-universal
+          path: MPX68K-universal.zip
